@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="ka">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>HVAC ინსპექციის ჩეკლისტი (Card View)</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+    
+    <style>
+        /* [CSS სტილები] */
+        @import url('https://fonts.googleapis.com/css2?family=Roboto:wght@400;700&display=swap');
+        body { font-family: 'Roboto', sans-serif; background-color: #f4f4f9; color: #333; margin: 0; padding: 20px; }
+        .container { max-width: 1200px; margin: 0 auto; background: #fff; padding: 30px; border-radius: 8px; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1); }
+        h1 { color: #007bff; border-bottom: 3px solid #007bff; padding-bottom: 10px; margin-bottom: 20px; }
+        .header-controls { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; flex-wrap: wrap; gap: 10px; }
+        .user-info input, .user-info select { padding: 10px; margin-right: 15px; border: 1px solid #ccc; border-radius: 5px; font-size: 16px; min-width: 180px; }
+        .action-buttons button { padding: 10px 15px; border: none; border-radius: 5px; cursor: pointer; font-size: 15px; margin-left: 10px; transition: background-color 0.3s; }
+        #save-report { background-color: #28a745; color: white; }
+        #export-pdf { background-color: #dc3545; color: white; }
+        .completion-status { font-weight: bold; color: #007bff; }
+
+        /* Card View Styles */
+        .system-section h2 { 
+            background: #495057; color: white; padding: 15px; margin-top: 30px; margin-bottom: 10px; border-radius: 6px; 
+        }
+        .component-grid { 
+            display: grid; 
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); 
+            gap: 20px; 
+        }
+        .component-card {
+            background: #fff; border: 1px solid #ddd; border-radius: 8px; box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05); 
+            overflow: hidden;
+            transition: all 0.3s ease;
+        }
+        .component-card.expanded {
+            grid-column: 1 / -1; /* Spans across all columns when expanded */
+            box-shadow: 0 8px 25px rgba(0, 0, 0, 0.2);
+            border-color: #007bff;
+        }
+        
+        .card-header {
+            padding: 15px; cursor: pointer; background: #e9ecef; border-bottom: none;
+            display: flex; justify-content: space-between; align-items: center; position: relative;
+        }
+        .component-card.expanded .card-header {
+            background: #007bff;
+            color: white;
+        }
+        .card-title { font-weight: bold; color: inherit; }
+        .card-progress { font-size: 1.1em; font-weight: bold; color: inherit; }
+        .card-progress-bar { height: 3px; background: #ccc; width: 100%; position: absolute; bottom: 0; left: 0; }
+        .component-card.expanded .card-progress-bar { background: white; }
+        .card-progress-fill { height: 100%; background: #28a745; transition: width 0.3s ease-in-out; }
+        .card-body { 
+            padding: 15px; display: none; background: #fdfdfd; 
+        }
+        .card-body.active { display: block; }
+
+        /* Task Rows inside Card Body (Wider columns when expanded) */
+        .task-row { 
+            display: grid; 
+            grid-template-columns: 2fr 1fr 1.5fr 1fr; /* Wider layout */
+            gap: 10px; 
+            padding: 10px 0;
+            border-bottom: 1px dashed #eee;
+            align-items: center;
+        }
+        @media (max-width: 768px) {
+             .task-row { grid-template-columns: 1fr; } 
+        }
+        
+        .status-OK { background-color: #d4edda; }
+        .status-NOT_OK { background-color: #f8d7da; }
+        .status-N_A { background-color: #fff3cd; }
+        .status-PENDING { background-color: #f8f8f8; }
+        
+        .status-select, .task-comment input { padding: 8px; border-radius: 4px; border: 1px solid #ccc; width: 100%; box-sizing: border-box; }
+        .photo-input { display: none; }
+        .photo-upload-label { 
+            display: inline-block; padding: 6px 10px; background-color: #6c757d; color: white; 
+            border-radius: 4px; cursor: pointer; font-size: 0.9em; 
+        }
+        .photo-preview { 
+            max-width: 50px; max-height: 50px; margin-left: 10px; border: 2px solid #007bff; 
+            border-radius: 4px; cursor: pointer; vertical-align: middle; 
+        }
+        .mass-mark-buttons { margin-bottom: 15px; }
+        .mass-mark-buttons button { margin-right: 10px; padding: 8px 15px; border-radius: 4px; font-size: 0.9em; cursor: pointer; }
+        .mass-mark-buttons button[data-status="OK"] { background-color: #28a745; color: white; border: none; }
+        .mass-mark-buttons button[data-status="PENDING"] { background-color: #6c757d; color: white; border: none; }
+    </style>
+</head>
+<body>
+
+    <div class="container">
+        <h1>HVAC ინსპექციის ჩეკლისტი (Card View)</h1>
+
+        <div class="header-controls">
+            <div class="user-info">
+                <label for="site-select">ობიექტი:</label>
+                <select id="site-select"></select>
+                <label for="inspector-name">ინსპექტორი:</label>
+                <input type="text" id="inspector-name" placeholder="სახელი, გვარი">
+            </div>
+            
+            <div class="action-buttons">
+                <span id="completion-status" class="completion-status">0% დასრულებულია (0/0)</span>
+                <button id="save-report">💾 მონაცემების შენახვა</button>
+                <button id="export-pdf"><i class="fas fa-file-pdf"></i> PDF-ის ექსპორტი</button>
+            </div>
+        </div>
+
+        <div id="checklist-container">
+            </div>
+    </div>
+
+    <script>
+        // --- ⚙️ მონაცემები (Data Structure - SAME AS VARIANT 1 & 2) ---
+
+        const SITE_OPTIONS = [
+            { id: 'site_a', name: 'ობიექტი A (ვერანდა)' },
+            { id: 'site_b', name: 'ობიექტი B (საწყობი)' },
+            { id: 'site_c', name: 'ობიექტი C (ადმინისტრაცია)' }
+        ];
+
+        const ALL_TASKS = {
+            MECHANICAL_VISUAL: "მექანიკურ, ელექტრო, ვიზუალურ დაზიანებაზე შემოწმება", OIL_STATUS: "ზეთის მდგომარეობის შემოწმება", REMOTE_COMMUNICATION: "მართვის პულტების გამართულობის და მათი შიდა ბლოკებთან კომუნიკაციის შემოწმება", DRAINAGE: "დრენაჟის მილგაყვანილობის გამართულობის შემოწმება", ANTIBACTERIAL_WASH: "რეცხვა ანტიბაქტერიული ხსნარით", FILTER_CLEANING: "ჰაერის ფილტრების ქიმიური საშუალებით წმენდა", TEMPERATURE: "ტემპერატურული მონაცემის შემოწმება", REFRIGERANT_PRESSURE: "მაცივარაგენტის წნევის შემოწმება", ELECTRIC_PARAMS: "მოწოდებული ელ. ენერგიის პარამეტრების შემოწმება", SEASONAL_SWITCH: "სეზონური გადართვა", NOISE: "ხმაურზე შემოწმება", PANEL_CLEANING: "მართვის პანელის მაღალი წნევის აზოტით ან ჰაერით გასუფთავება", CABLE_CHECK: "კვების კაბელისა და მთავარი ავტომატის კონტაქტები გახურებაზე და წინაღობაზე შემოწმება", ELECTRICAL_CONTACTS: "ელექტრონულ ნაწილში ყველა კონტაქტის შემოწმება და გადაჭერა", GROUNDING: "დამიწების კაბელის შემოწმება"
+        };
+        
+        const CHECKLIST_DATA = [
+            { system: "გათბობა-გაგრილების სისტემა", component: "1.1 გარე ბლოკი", tasks: [ALL_TASKS.MECHANICAL_VISUAL, ALL_TASKS.REMOTE_COMMUNICATION, ALL_TASKS.DRAINAGE, ALL_TASKS.ANTIBACTERIAL_WASH, ALL_TASKS.FILTER_CLEANING, ALL_TASKS.TEMPERATURE, ALL_TASKS.REFRIGERANT_PRESSURE, ALL_TASKS.ELECTRIC_PARAMS, ALL_TASKS.SEASONAL_SWITCH, ALL_TASKS.NOISE, ALL_TASKS.PANEL_CLEANING, ALL_TASKS.CABLE_CHECK, ALL_TASKS.ELECTRICAL_CONTACTS, ALL_TASKS.GROUNDING] },
+            { system: "გათბობა-გაგრილების სისტემა", component: "1.2.1 კასეტური შიდა ბლოკი", tasks: [ALL_TASKS.MECHANICAL_VISUAL, ALL_TASKS.REMOTE_COMMUNICATION, ALL_TASKS.DRAINAGE, ALL_TASKS.ANTIBACTERIAL_WASH, ALL_TASKS.FILTER_CLEANING, ALL_TASKS.TEMPERATURE, ALL_TASKS.REFRIGERANT_PRESSURE, ALL_TASKS.ELECTRIC_PARAMS, ALL_TASKS.SEASONAL_SWITCH, ALL_TASKS.NOISE, ALL_TASKS.CABLE_CHECK, ALL_TASKS.ELECTRICAL_CONTACTS, ALL_TASKS.GROUNDING] },
+            { system: "გათბობა-გაგრილების სისტემა", component: "2. სპლიტ სისტემა", tasks: [ALL_TASKS.MECHANICAL_VISUAL, ALL_TASKS.REMOTE_COMMUNICATION, ALL_TASKS.DRAINAGE, ALL_TASKS.ANTIBACTERIAL_WASH, ALL_TASKS.FILTER_CLEANING, ALL_TASKS.TEMPERATURE, ALL_TASKS.REFRIGERANT_PRESSURE, ALL_TASKS.ELECTRIC_PARAMS, ALL_TASKS.SEASONAL_SWITCH, ALL_TASKS.NOISE, ALL_TASKS.CABLE_CHECK, ALL_TASKS.ELECTRICAL_CONTACTS, ALL_TASKS.GROUNDING] },
+            { system: "გათბობა-გაგრილების სისტემა", component: "3. ჩილერი (ზოგადი)", tasks: [ALL_TASKS.MECHANICAL_VISUAL, ALL_TASKS.OIL_STATUS, ALL_TASKS.REMOTE_COMMUNICATION, ALL_TASKS.DRAINAGE, ALL_TASKS.TEMPERATURE, ALL_TASKS.REFRIGERANT_PRESSURE, ALL_TASKS.ELECTRIC_PARAMS, ALL_TASKS.NOISE, ALL_TASKS.PANEL_CLEANING, ALL_TASKS.CABLE_CHECK, ALL_TASKS.ELECTRICAL_CONTACTS, ALL_TASKS.GROUNDING] },
+            { system: "გათბობა-გაგრილების სისტემა", component: "3.1 ფანკოილი", tasks: [ALL_TASKS.MECHANICAL_VISUAL, ALL_TASKS.DRAINAGE, ALL_TASKS.ANTIBACTERIAL_WASH, ALL_TASKS.FILTER_CLEANING, ALL_TASKS.TEMPERATURE, ALL_TASKS.ELECTRIC_PARAMS, ALL_TASKS.NOISE, ALL_TASKS.PANEL_CLEANING, ALL_TASKS.CABLE_CHECK, ALL_TASKS.ELECTRICAL_CONTACTS, ALL_TASKS.GROUNDING] },
+            { system: "სავენტილაციო სისტემა", component: "1. AHU დანადგარი", tasks: [ALL_TASKS.MECHANICAL_VISUAL, ALL_TASKS.REMOTE_COMMUNICATION, ALL_TASKS.FILTER_CLEANING, ALL_TASKS.ELECTRIC_PARAMS, ALL_TASKS.NOISE, ALL_TASKS.CABLE_CHECK, ALL_TASKS.ELECTRICAL_CONTACTS, ALL_TASKS.GROUNDING] },
+            { system: "სახანძრო უსაფრთხოება", component: "1. სახანძრო ტუმბო", tasks: [ALL_TASKS.MECHANICAL_VISUAL, ALL_TASKS.OIL_STATUS, ALL_TASKS.ELECTRIC_PARAMS, ALL_TASKS.NOISE, ALL_TASKS.CABLE_CHECK, ALL_TASKS.ELECTRICAL_CONTACTS, ALL_TASKS.GROUNDING] },
+            { system: "სახანძრო უსაფრთხოება", component: "2. სახანძრო რეზერვუარი", tasks: [ALL_TASKS.MECHANICAL_VISUAL] }
+        ];
+
+        // --- 💻 სკრიპტი (Logic) ---
+        
+        document.addEventListener('DOMContentLoaded', () => {
+            const siteSelect = document.getElementById('site-select');
+            const inspectorInput = document.getElementById('inspector-name');
+            const checklistContainer = document.getElementById('checklist-container');
+            const completionStatus = document.getElementById('completion-status');
+            
+            let currentSiteId;
+
+            // --- Utility Functions (Same as previous variants) ---
+            
+            function loadAppState() {
+                const state = JSON.parse(localStorage.getItem('app_state')) || {};
+                inspectorInput.value = state.inspector || '';
+                if (state.siteId) {
+                    siteSelect.value = state.siteId;
+                    currentSiteId = state.siteId;
+                } else {
+                    currentSiteId = siteSelect.value || (SITE_OPTIONS.length > 0 ? SITE_OPTIONS[0].id : null);
+                }
+            }
+            
+            function loadSiteOptions() {
+                siteSelect.innerHTML = '';
+                SITE_OPTIONS.forEach(site => {
+                    const option = document.createElement('option');
+                    option.value = site.id;
+                    option.textContent = site.name;
+                    siteSelect.appendChild(option);
+                });
+            }
+            
+            function loadData(siteId) {
+                const data = localStorage.getItem(`checklist_data_${siteId}`);
+                return data ? JSON.parse(data) : {};
+            }
+            
+            function saveData(siteId, data) {
+                localStorage.setItem(`checklist_data_${siteId}`, JSON.stringify(data));
+            }
+
+            function getBase64(file, callback) {
+                const reader = new FileReader();
+                reader.readAsDataURL(file);
+                reader.onload = () => callback(reader.result);
+                reader.onerror = error => console.error('Error: ', error);
+            }
+            
+            function handleSave(taskId = null) {
+                const currentData = loadData(currentSiteId);
+                let tasksToSave = [];
+
+                if (taskId) {
+                    // Save specific task from its selectors
+                    const statusEl = document.querySelector(`.status-select[data-task-id="${taskId}"]`);
+                    const commentEl = document.querySelector(`.task-comment input[data-task-id="${taskId}"]`);
+                    
+                    if (statusEl || commentEl) {
+                        tasksToSave.push({ statusEl, commentEl, taskId });
+                    }
+                } else {
+                    // Save all visible tasks (Fallback for mass save button)
+                    document.querySelectorAll('.task-row').forEach(row => {
+                        const statusEl = row.querySelector('.status-select');
+                        const commentEl = row.querySelector('.task-comment input');
+                        tasksToSave.push({ statusEl, commentEl, taskId: statusEl ? statusEl.getAttribute('data-task-id') : commentEl.getAttribute('data-task-id') });
+                    });
+                }
+
+                tasksToSave.forEach(({ statusEl, commentEl, taskId }) => {
+                    if (!taskId) return;
+                    const entry = currentData[taskId] || { status: 'PENDING', comment: '', photo: null };
+
+                    if (statusEl) entry.status = statusEl.value;
+                    if (commentEl) entry.comment = commentEl.value;
+                    
+                    currentData[taskId] = entry;
+                });
+                
+                saveData(currentSiteId, currentData);
+                renderChecklist(currentSiteId); // Re-render all to update progress bars/colors
+                
+                document.getElementById('save-report').textContent = "✅ შენახულია!";
+                setTimeout(() => { document.getElementById('save-report').textContent = "💾 მონაცემების შენახვა"; }, 1500);
+            }
+            
+            function massMark(componentId, status) {
+                const tasksToUpdate = CHECKLIST_DATA.find(item => `${item.system.replace(/[\s\.\s]/g, '_')}_${item.component.replace(/[\s\.\s]/g, '_')}` === componentId);
+                if (!tasksToUpdate) return;
+                
+                const currentData = loadData(currentSiteId);
+                
+                tasksToUpdate.tasks.forEach((task, index) => {
+                    const taskId = `${componentId}_${index}`;
+                    const entry = currentData[taskId] || { status: 'PENDING', comment: '', photo: null };
+                    entry.status = status;
+                    currentData[taskId] = entry;
+                });
+                
+                saveData(currentSiteId, currentData);
+                renderChecklist(currentSiteId); // Re-render to update UI and progress
+            }
+
+            function updateCompletionStatus(savedData) {
+                let totalTasks = CHECKLIST_DATA.reduce((sum, item) => sum + item.tasks.length, 0);
+                let completedTasks = 0;
+                
+                CHECKLIST_DATA.forEach(componentItem => {
+                    const componentId = `${componentItem.system.replace(/[\s\.\s]/g, '_')}_${componentItem.component.replace(/[\s\.\s]/g, '_')}`;
+                    componentItem.tasks.forEach((_, index) => {
+                        const taskId = `${componentId}_${index}`;
+                        if (savedData[taskId]?.status === 'OK') {
+                            completedTasks++;
+                        }
+                    });
+                });
+                
+                const completionPct = totalTasks > 0 ? ((completedTasks / totalTasks) * 100).toFixed(0) : 0;
+                completionStatus.textContent = `${completionPct}% დასრულებულია (${completedTasks}/${totalTasks})`;
+            }
+
+            // --- Rendering Logic (Card View) ---
+
+            function renderChecklist(siteId) {
+                checklistContainer.innerHTML = '';
+                const savedData = loadData(siteId);
+                
+                // Update Global Status
+                updateCompletionStatus(savedData);
+                
+                const groupedData = CHECKLIST_DATA.reduce((acc, item) => {
+                    if (!acc[item.system]) acc[item.system] = [];
+                    acc[item.system].push(item);
+                    return acc;
+                }, {});
+
+                // Find currently expanded card ID
+                const expandedCardId = document.querySelector('.component-card.expanded')?.id;
+
+                for (const system in groupedData) {
+                    const systemSection = document.createElement('div');
+                    systemSection.className = 'system-section';
+                    systemSection.innerHTML = `<h2><i class="fas fa-grip-lines-vertical"></i> ${system}</h2>`;
+                    
+                    const componentGrid = document.createElement('div');
+                    componentGrid.className = 'component-grid';
+
+                    groupedData[system].forEach(componentItem => {
+                        const componentId = `${componentItem.system.replace(/[\s\.\s]/g, '_')}_${componentItem.component.replace(/[\s\.\s]/g, '_')}`;
+                        
+                        let componentTasksTotal = componentItem.tasks.length;
+                        let componentTasksDone = 0;
+                        let tasksHtml = '';
+
+                        // 1. Calculate progress and build inner task HTML
+                        componentItem.tasks.forEach((task, index) => {
+                            const taskId = `${componentId}_${index}`;
+                            const taskState = savedData[taskId] || { status: 'PENDING', comment: '', photo: null };
+
+                            if (taskState.status === 'OK') { componentTasksDone++; }
+                            
+                            tasksHtml += `<div class="task-row status-${taskState.status}">
+                                <div class="task-description">${task}</div>
+                                <div class="task-status"><select class="status-select" data-task-id="${taskId}">
+                                    <option value="PENDING">აირჩიეთ სტატუსი</option>
+                                    <option value="OK" ${taskState.status === 'OK' ? 'selected' : ''}>OK ✅</option>
+                                    <option value="NOT_OK" ${taskState.status === 'NOT_OK' ? 'selected' : ''}>პრობლემა ❌</option>
+                                    <option value="N_A" ${taskState.status === 'N_A' ? 'selected' : ''}>არ მიესადაგება ➖</option>
+                                </select></div>
+                                <div class="task-comment"><input type="text" placeholder="შენიშვნა" value="${taskState.comment || ''}" data-task-id="${taskId}"></div>
+                                <div class="task-photo">
+                                    <div class="photo-input-group">
+                                        <label class="photo-upload-label" for="photo-${taskId}"><i class="fas fa-camera"></i> ${taskState.photo ? 'ფოტო (✔)' : 'ატვირთვა'}</label>
+                                        <input type="file" accept="image/*" class="photo-input" id="photo-${taskId}" data-task-id="${taskId}">
+                                        ${taskState.photo ? `<img src="${taskState.photo}" class="photo-preview" title="დააწკაპუნეთ ამოსაშლელად" data-task-id="${taskId}">` : ''}
+                                    </div>
+                                </div>
+                            </div>`;
+                        });
+                        
+                        const componentPct = componentTasksTotal > 0 ? ((componentTasksDone / componentTasksTotal) * 100).toFixed(0) : 0;
+                        const isExpanded = expandedCardId === componentId;
+                        
+                        // 2. Build Card HTML
+                        const card = document.createElement('div');
+                        card.className = `component-card ${isExpanded ? 'expanded' : ''}`;
+                        card.id = componentId;
+                        
+                        card.innerHTML = `
+                            <div class="card-header" data-component-id="${componentId}">
+                                <div class="card-title">${componentItem.component}</div>
+                                <div class="card-progress">${componentTasksDone}/${componentTasksTotal} (${componentPct}%)</div>
+                                <div class="card-progress-bar"><div class="card-progress-fill" style="width: ${componentPct}%;"></div></div>
+                            </div>
+                            <div class="card-body ${isExpanded ? 'active' : ''}" id="card-body-${componentId}">
+                                <div class="mass-mark-buttons">
+                                    <button class="mass-mark-btn" data-component-id="${componentId}" data-status="OK"><i class="fas fa-check"></i> მონიშნე OK</button>
+                                    <button class="mass-mark-btn" data-component-id="${componentId}" data-status="PENDING"><i class="fas fa-eraser"></i> გასუფთავება</button>
+                                </div>
+                                ${tasksHtml}
+                            </div>
+                        `;
+                        componentGrid.appendChild(card);
+                    });
+                    
+                    systemSection.appendChild(componentGrid);
+                    checklistContainer.appendChild(systemSection);
+                }
+            }
+
+            // --- Event Listeners ---
+            
+            inspectorInput.addEventListener('change', () => {
+                const state = JSON.parse(localStorage.getItem('app_state')) || {};
+                state.inspector = inspectorInput.value;
+                localStorage.setItem('app_state', JSON.stringify(state));
+            });
+            
+            siteSelect.addEventListener('change', (e) => {
+                currentSiteId = e.target.value;
+                const state = JSON.parse(localStorage.getItem('app_state')) || {};
+                state.siteId = currentSiteId;
+                localStorage.setItem('app_state', JSON.stringify(state));
+                renderChecklist(currentSiteId);
+            });
+            
+            // Toggle Card visibility (Expand/Collapse)
+            checklistContainer.addEventListener('click', (e) => {
+                const header = e.target.closest('.card-header');
+                if (header) {
+                    const card = header.closest('.component-card');
+                    const body = card.querySelector('.card-body');
+                    
+                    // Collapse others, expand current
+                    document.querySelectorAll('.component-card.expanded').forEach(c => {
+                        if (c !== card) {
+                            c.classList.remove('expanded');
+                            c.querySelector('.card-body').classList.remove('active');
+                        }
+                    });
+                    
+                    card.classList.toggle('expanded');
+                    body.classList.toggle('active');
+                    // Scroll to the top of the expanded card
+                    if(card.classList.contains('expanded')) {
+                        card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }
+                }
+                
+                // Photo deletion listener
+                const target = e.target;
+                if (target.tagName === 'IMG' && target.classList.contains('photo-preview')) {
+                    if (confirm("ნამდვილად გსურთ ფოტოს წაშლა?")) {
+                        const taskId = target.getAttribute('data-task-id');
+                        const currentData = loadData(currentSiteId);
+                        const entry = currentData[taskId];
+                        if (entry) {
+                            entry.photo = null;
+                            currentData[taskId] = entry;
+                            saveData(currentSiteId, currentData);
+                            renderChecklist(currentSiteId); 
+                        }
+                    }
+                }
+                
+                // Mass mark listener (inside card body)
+                if (e.target.closest('.mass-mark-btn')) {
+                    const btn = e.target.closest('.mass-mark-btn');
+                    const componentId = btn.getAttribute('data-component-id');
+                    const status = btn.getAttribute('data-status');
+                    massMark(componentId, status);
+                }
+            });
+            
+            // Event delegation for status change, comment change, and photo upload (inside card body)
+            checklistContainer.addEventListener('change', (e) => {
+                const target = e.target;
+                const taskId = target.getAttribute('data-task-id');
+                
+                if (target.tagName === 'SELECT' || (target.tagName === 'INPUT' && target.type === 'text')) {
+                    // Save specific task only
+                    handleSave(taskId);
+                }
+                
+                if (target.type === 'file' && target.classList.contains('photo-input')) {
+                    const file = target.files[0];
+                    if (file) {
+                        getBase64(file, (base64String) => {
+                            const currentData = loadData(currentSiteId);
+                            const entry = currentData[taskId] || { status: 'PENDING', comment: '', photo: null };
+                            entry.photo = base64String;
+                            currentData[taskId] = entry;
+                            saveData(currentSiteId, currentData);
+                            renderChecklist(currentSiteId); // Re-render to show photo badge and update progress
+                        });
+                    }
+                }
+            });
+            
+            document.getElementById('save-report').addEventListener('click', () => handleSave()); // Save all
+
+            // Simplified PDF Export Logic
+            document.getElementById('export-pdf').addEventListener('click', () => {
+                const { jsPDF } = window.jspdf;
+                const pdf = new jsPDF('p', 'mm', 'a4');
+                const container = document.querySelector('.container');
+                
+                // Temporarily expand all cards for PDF (optional, but good practice)
+                document.querySelectorAll('.component-card').forEach(card => card.classList.add('expanded'));
+                document.querySelectorAll('.card-body').forEach(body => body.classList.add('active'));
+
+                html2canvas(container, { 
+                    scale: 2, 
+                    useCORS: true,
+                    scrollY: -window.scrollY 
+                }).then(canvas => {
+                    const imgData = canvas.toDataURL('image/png');
+                    const imgWidth = 200; 
+                    const pageHeight = 295;
+                    const imgHeight = canvas.height * imgWidth / canvas.width;
+                    let heightLeft = imgHeight;
+                    let position = 5; 
+
+                    pdf.addImage(imgData, 'PNG', 5, position, imgWidth, imgHeight);
+                    heightLeft -= pageHeight;
+
+                    while (heightLeft >= -10) { 
+                        position = heightLeft - imgHeight;
+                        pdf.addPage();
+                        pdf.addImage(imgData, 'PNG', 5, position, imgWidth, imgHeight);
+                        heightLeft -= pageHeight;
+                    }
+                    
+                    const siteName = SITE_OPTIONS.find(s => s.id === currentSiteId)?.name || 'ობიექტი';
+                    pdf.save(`Inspection_Report_Card_${siteName}_${new Date().toISOString().slice(0, 10)}.pdf`);
+                    
+                    // Restore original view (collapse all cards)
+                    document.querySelectorAll('.component-card').forEach(card => card.classList.remove('expanded'));
+                    document.querySelectorAll('.card-body').forEach(body => body.classList.remove('active'));
+                });
+            });
+
+            // Initial load
+            loadSiteOptions();
+            loadAppState();
+            renderChecklist(currentSiteId);
+        });
+    </script>
+</body>
+</html>
